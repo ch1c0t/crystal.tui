@@ -1,5 +1,5 @@
 ---
-name: crystal.tui
+name: tui
 version: 0.0.0
 authors:
 - Anatoly Chernov <chertoly@gmail.com>
