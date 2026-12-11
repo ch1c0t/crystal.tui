@@ -1,0 +1,9 @@
+---
+name: crystal.tui
+version: 0.0.0
+authors:
+- Anatoly Chernov <chertoly@gmail.com>
+targets:
+  crystal.tui:
+    main: src/bin/crystal.tui.cr
+crystal: ">= 1.20.3"
