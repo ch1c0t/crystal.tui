@@ -3,11 +3,10 @@ Dimensions
 ANSI
 Canvas
 Widget
-Alignment
+Enums
 Text:Widget
 Divider:Widget
 Spacer:Widget
-Direction
 LayoutItem
 Stack:Widget
 Column:Stack
