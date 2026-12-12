@@ -88,10 +88,11 @@ def run : Nil
     while @running
       if key = reader.read
         handle(key)
-        render_if_dirty
-      else
-        render_if_dirty
       end
+      render_if_dirty
+      # Yield on every pass: some TTYs report zero-byte reads repeatedly
+      # while idle, so yielding only when read returns nil is not sufficient.
+      sleep 10.milliseconds
     end
   ensure
     @running = false
