@@ -88,13 +88,11 @@ def run : Nil
     while @running
       if key = reader.read
         handle(key)
-      else
-        # Yield to other fibers while waiting for input. External producers
-        # update widgets and call invalidate; an idle input loop must not
-        # starve those updates by polling a non-blocking TTY continuously.
-        Fiber.sleep(10.milliseconds)
       end
       render_if_dirty
+      # Yield on every pass: some TTYs report zero-byte reads repeatedly
+      # while idle, so yielding only when read returns nil is not sufficient.
+      sleep 10.milliseconds
     end
   ensure
     @running = false
