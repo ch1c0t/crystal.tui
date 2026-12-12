@@ -92,7 +92,7 @@ def run : Nil
         # Yield to other fibers while waiting for input. External producers
         # update widgets and call invalidate; an idle input loop must not
         # starve those updates by polling a non-blocking TTY continuously.
-        sleep 10.milliseconds
+        Fiber.sleep(10.milliseconds)
       end
       render_if_dirty
     end
