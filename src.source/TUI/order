@@ -21,4 +21,10 @@ KeyBinding
 Keymap
 Terminal
 TerminalSession
+TerminalResized
+EventEnvelope
+TypedEvent(T):EventEnvelope
+EventHandler
+TypedEventHandler(T):EventHandler
+EventQueue
 Application
