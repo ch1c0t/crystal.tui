@@ -242,3 +242,30 @@ describe TUI::Application do
     called.should be_true
   end
 end
+
+
+describe TUI::ANSI do
+  it "preserves a style following a compound SGR reset when wrapping" do
+    wrapped = TUI::ANSI.wrap("\e[0;32mABCDEFGHIJ\e[0m", 6)
+    wrapped.should eq(["\e[0;32mABCDEF\e[0m", "\e[0;32mGHIJ\e[0m"])
+  end
+
+  it "preserves a style following a compound SGR reset in the canvas" do
+    canvas = TUI::Canvas.new(10, 1)
+    canvas.write(0, 0, "\e[0;32mgreen\e[0m")
+    canvas.line(0).rstrip.should eq("\e[0;32mgreen\e[0m")
+  end
+end
+
+describe TUI::Viewport do
+  it "reports the logical lines visible after wrapping and scrolling" do
+    viewport = TUI::Viewport.new(["first line", "second", "third"])
+    canvas = TUI::Canvas.new(6, 2)
+    viewport.render(canvas, TUI::Rect.new(0, 0, 6, 2))
+    viewport.visible_line_range.should eq({2, 3})
+
+    viewport.scroll_up(1)
+    viewport.render(canvas, TUI::Rect.new(0, 0, 6, 2))
+    viewport.visible_line_range.should eq({1, 2})
+  end
+end

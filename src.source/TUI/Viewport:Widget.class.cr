@@ -39,7 +39,7 @@ end
 # line, so the first fragment completes the current final line.
 def append(text : String) : Nil
   return if text.empty?
-  previous_rows = rendered_rows.size
+  previous_rows = rendered_row_entries.size
   normalized = text.gsub("\r\n", "\n").gsub('\r', '\n')
   ends_with_newline = normalized.ends_with?("\n")
   fragments = normalized.split('\n', remove_empty: false)
@@ -53,7 +53,7 @@ def append(text : String) : Nil
   fragments.each { |fragment| @lines << fragment }
   @trailing_newline = ends_with_newline
 
-  updated_rows = rendered_rows.size
+  updated_rows = rendered_row_entries.size
   if @follow_tail
     @offset = 0
   else
@@ -130,7 +130,20 @@ def line_count : Int32
 end
 
 def rendered_row_count : Int32
-  rendered_rows.size
+  rendered_row_entries.size
+end
+
+# Return the one-based logical line numbers represented by the current viewport.
+# Nil values mean that the viewport has no visible data rows.
+def visible_line_range : Tuple(Int32?, Int32?)
+  rows = rendered_row_entries
+  ending = rows.size - @offset
+  beginning = TUI.max(ending - @last_height, 0)
+  visible = rows[beginning...ending]
+  {
+    visible.first?.try { |row| row[1] + 1 },
+    visible.last?.try { |row| row[1] + 1 },
+  }
 end
 
 def preferred_height(width : Int32) : Int32
@@ -144,24 +157,24 @@ def render(canvas : Canvas, bounds : Rect) : Nil
   @last_height = bounds.height
   maximum_horizontal = maximum_horizontal_offset
   @horizontal_offset = TUI.min(@horizontal_offset, maximum_horizontal)
-  rows = rendered_rows
+  rows = rendered_row_entries
   clamp_offset(rows.size, bounds.height)
 
   ending = rows.size - @offset
   beginning = TUI.max(ending - bounds.height, 0)
-  rows[beginning...ending].each_with_index do |line, index|
-    canvas.write(bounds.x, bounds.y + index, line, bounds.width)
+  rows[beginning...ending].each_with_index do |row, index|
+    canvas.write(bounds.x, bounds.y + index, row[0], bounds.width)
   end
   nil
 end
 
-private def rendered_rows : Array(String)
-  rows = [] of String
-  @lines.each do |line|
+private def rendered_row_entries : Array(Tuple(String, Int32))
+  rows = [] of Tuple(String, Int32)
+  @lines.each_with_index do |line, index|
     if @wrap
-      rows.concat(ANSI.wrap(line, TUI.max(@last_width, 1)))
+      ANSI.wrap(line, TUI.max(@last_width, 1)).each { |row| rows << {row, index} }
     else
-      rows << ANSI.slice(line, @horizontal_offset, @last_width)
+      rows << {ANSI.slice(line, @horizontal_offset, @last_width), index}
     end
   end
   rows
@@ -173,7 +186,7 @@ private def maximum_horizontal_offset : Int32
   TUI.max(widest - @last_width, 0)
 end
 
-private def clamp_offset(row_count : Int32 = rendered_rows.size, height : Int32 = @last_height) : Nil
+private def clamp_offset(row_count : Int32 = rendered_row_entries.size, height : Int32 = @last_height) : Nil
   maximum = TUI.max(row_count - height, 0)
   @offset = 0 if @offset < 0
   @offset = maximum if @offset > maximum
