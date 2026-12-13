@@ -147,13 +147,14 @@ describe TUI::Keymap do
 end
 
 
-describe TUI::EventQueue do
-  struct SampleEvent
-    getter value : Int32
+struct SampleEvent
+  getter value : Int32
 
-    def initialize(@value : Int32)
-    end
+  def initialize(@value : Int32)
   end
+end
+
+describe TUI::EventQueue do
 
   it "dispatches heterogeneous value types to typed handlers" do
     events = TUI::EventQueue.new
