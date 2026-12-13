@@ -145,3 +145,99 @@ describe TUI::Keymap do
     called.should be_true
   end
 end
+
+
+describe TUI::EventQueue do
+  struct SampleEvent
+    getter value : Int32
+
+    def initialize(@value : Int32)
+    end
+  end
+
+  it "dispatches heterogeneous value types to typed handlers" do
+    events = TUI::EventQueue.new
+    received = [] of String
+
+    events.on(String) { |value| received << "string:#{value}" }
+    events.on(SampleEvent) { |event| received << "sample:#{event.value}" }
+
+    events.push("hello").should be_true
+    events.push(SampleEvent.new(42)).should be_true
+    events.size.should eq(2)
+
+    events.dispatch_next.should be_true
+    events.dispatch_next.should be_true
+    received.should eq(["string:hello", "sample:42"])
+  end
+
+  it "calls multiple handlers in registration order" do
+    events = TUI::EventQueue.new
+    received = [] of String
+
+    events.on(String) { |_| received << "first" }
+    events.on(String) { |_| received << "second" }
+    events.push("event")
+
+    events.dispatch_next.should be_true
+    received.should eq(["first", "second"])
+  end
+
+  it "reports unhandled event types" do
+    events = TUI::EventQueue.new
+    unhandled = [] of String
+    events.on_unhandled { |type_name| unhandled << type_name }
+
+    events.push(123)
+    events.dispatch_next.should be_false
+    unhandled.should eq(["Int32"])
+  end
+
+  it "drains pending events after close and rejects later pushes" do
+    events = TUI::EventQueue.new
+    received = [] of String
+    events.on(String) { |value| received << value }
+
+    events.push("pending").should be_true
+    events.close
+    events.closed?.should be_true
+    events.push("late").should be_false
+
+    events.dispatch_next.should be_true
+    expect_raises(Queue::ClosedError) { events.dispatch_next }
+    received.should eq(["pending"])
+  end
+end
+
+describe TUI::Application do
+  it "routes queued keyboard and application events through typed handlers" do
+    keymap = TUI::Keymap.new.bind("j", :next)
+    called = false
+    custom_keys = [] of String
+    custom_events = [] of Int32
+    app = TUI::Application.new(TUI::Text.new("view"), keymap: keymap)
+
+    app.on(:next) { called = true }
+    app.on_event(TUI::Key) { |key| custom_keys << key.name }
+    app.on_event(Int32) { |value| custom_events << value }
+
+    app.publish(TUI::Key.new("j")).should be_true
+    app.publish(7).should be_true
+    app.events.dispatch_next.should be_true
+    app.events.dispatch_next.should be_true
+
+    called.should be_true
+    custom_keys.should eq(["j"])
+    custom_events.should eq([7])
+  end
+
+  it "keeps direct key handling compatible with the keymap API" do
+    keymap = TUI::Keymap.new.bind("j", :next)
+    called = false
+    app = TUI::Application.new(TUI::Text.new("view"), keymap: keymap)
+    app.on(:next) { called = true }
+
+    app.handle(TUI::Key.new("j")).should be_true
+    called.should be_true
+  end
+end

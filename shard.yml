@@ -6,4 +6,7 @@ authors:
 targets:
   crystal.tui:
     main: src/bin/crystal.tui.cr
+dependencies:
+  queue:
+    github: ch1c0t/crystal.queue
 crystal: ">= 1.20.3"

@@ -1,5 +1,6 @@
 getter keymap : Keymap
 getter running : Bool
+getter events : EventQueue
 
 def initialize(@root : Widget, @input : IO = STDIN, @output : IO = STDOUT, @keymap : Keymap = Keymap.new)
   @handlers = {} of Symbol => Proc(Nil)
@@ -7,6 +8,12 @@ def initialize(@root : Widget, @input : IO = STDIN, @output : IO = STDOUT, @keym
   @dirty = true
   @dirty_mutex = Sync::Mutex.new
   @terminal = TerminalSession.new(@input, @output)
+  @events = EventQueue.new
+
+  # Physical keyboard input and terminal notifications enter the same
+  # dispatcher as application-defined events.
+  @events.on(Key) { |key| handle(key); nil }
+  @events.on(TerminalResized) { |_| invalidate; nil }
 end
 
 def root : Widget
@@ -27,6 +34,30 @@ def on(action : Symbol, &handler) : Nil
   nil
 end
 
+# Register a handler for one concrete event type. Multiple handlers for the
+# same type run in registration order.
+def on_event(type : T.class, &handler : T ->) : self forall T
+  @events.on(type, &handler)
+end
+
+# Called with the type name when no on_event handler matches an event.
+def on_unhandled_event(&handler : String ->) : self
+  @events.on_unhandled(&handler)
+end
+
+# Publish from a keyboard-independent producer such as a stream consumer.
+def publish(event : T) : Bool forall T
+  @events.push(event)
+end
+
+# Synchronous dispatch is useful for tests and direct integrations. Normal
+# application producers should publish to events so dispatch remains ordered.
+def dispatch_event(event : T) : Bool forall T
+  handled = @events.dispatch(event)
+  invalidate if handled
+  handled
+end
+
 def invalidate : Nil
   @dirty_mutex.synchronize { @dirty = true }
   nil
@@ -34,9 +65,11 @@ end
 
 def stop : Nil
   @running = false
+  @events.close
   nil
 end
 
+# Preserve the immediate key-handling API for callers and existing specs.
 def handle(key : Key) : Bool
   return stop_and_handled if key.name == "Ctrl+C"
   action = @keymap.action_for(key.name)
@@ -70,31 +103,48 @@ def run : Nil
   raise "TUI::Application requires a TTY input" unless @input.tty?
   @running = true
   @terminal.enable
+
   Signal::WINCH.trap do
-    @dirty = true
+    @events.push(TerminalResized.new)
     nil
   end
   Signal::INT.trap do
-    @running = false
+    @events.close
     nil
   end
   Signal::TERM.trap do
-    @running = false
+    @events.close
     nil
   end
+
   reader = KeyReader.new(@input)
+  spawn do
+    begin
+      loop do
+        key = reader.read
+        break unless key
+        break unless @events.push(key)
+      end
+    ensure
+      # EOF or application shutdown must wake a consumer blocked in pop.
+      @events.close
+    end
+  end
+
   begin
     render
     while @running
-      if key = reader.read
-        handle(key)
+      begin
+        handled = @events.dispatch_next
+        invalidate if handled
         render_if_dirty
-      else
-        render_if_dirty
+      rescue Queue::ClosedError
+        @running = false
       end
     end
   ensure
     @running = false
+    @events.close
     Signal::WINCH.reset
     Signal::INT.reset
     Signal::TERM.reset

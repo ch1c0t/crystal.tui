@@ -59,21 +59,45 @@ app.on(:quit) { app.stop }
 app.run
 ```
 
-## Widgets
+## Typed event queue
 
-The initial widget set is intentionally small and general-purpose:
+`TUI::Application` owns a `TUI::EventQueue`. Keyboard input, terminal
+notifications, and application-defined events are published to this queue and
+dispatched sequentially by the application loop.
 
-- `Text`: multiline, ANSI-aware text, wrapping and alignment.
-- `Divider` and `Spacer`: structural layout elements.
-- `Row` and `Column`: horizontal and vertical layout with gaps and flex children.
-- `Panel`: optional border, title and inner padding.
-- `Viewport`: streaming-friendly scrollable text with follow-tail behavior.
-- `List`: selectable items with automatic selection visibility.
-- `StatusBar`: left/right status labels.
+Register handlers by event type:
 
-Widgets render into a testable `TUI::Canvas`; they do not write directly to the
-terminal. An application can therefore compose components, render them into an
-in-memory frame, and test that frame without opening a terminal.
+```crystal
+class BuildChunk
+  getter text : String
+
+  def initialize(@text : String)
+  end
+end
+
+app = TUI::Application.new(layout)
+app.on_event(BuildChunk) do |event|
+  output.append(event.text)
+end
+
+# A worker, message-stream consumer, or another fiber can publish:
+app.events.push(BuildChunk.new("packages ready\\n"))
+```
+
+Events may be classes or value types such as structs. The queue wraps each
+published value internally, so application-defined event types do not have to
+inherit from a TUI base class. Handlers match the exact type used to publish
+the event. Multiple handlers for one type run in registration order.
+
+Use `app.publish(event)` as a convenience, or access `app.events` when the
+producer needs the queue directly. `push` returns `false` after closure.
+Closing the queue drains events already published and then ends the dispatcher.
+Unhandled event types can be observed with `app.on_unhandled_event`.
+
+The keyboard reader publishes decoded `TUI::Key` values to the same queue.
+The existing `Keymap` / `app.on(action)` API remains available: the
+application's built-in key handler translates queued keys into actions.
+Terminal resize notifications are also delivered through the event queue.
 
 ## Key bindings
 
@@ -122,10 +146,9 @@ are joined when a chunk boundary splits a logical line. The viewport follows
 the tail until the user scrolls away, and can switch between wrapped vertical
 scrolling and unwrapped horizontal scrolling.
 
-External updates should call `app.invalidate` after changing a widget so the
-application event loop redraws the view. Keep application-specific side effects
-such as clipboard operations and tmux pane zoom in the callbacks that handle
-their keymap actions.
+External updates should publish typed events rather than mutating widgets
+from producer fibers. The application dispatches their handlers sequentially
+and redraws after each handled event.
 
 ## View ownership
 
@@ -141,9 +164,8 @@ That boundary is intentional:
 
 ## Current scope
 
-This is the first reusable foundation, not a full terminal protocol
-implementation. It uses `stty` for raw input and terminal dimensions, and
-supports common xterm arrow, page, home/end, Ctrl-navigation and Alt-key
-sequences. ANSI width covers common combining, East Asian wide and emoji
-ranges; it is an approximation rather than a complete Unicode grapheme-cluster
-implementation.
+This is a reusable foundation, not a full terminal protocol implementation.
+It uses `stty` for raw input and terminal dimensions, and supports common
+xterm arrow, page, home/end, Ctrl-navigation and Alt-key sequences. ANSI width
+covers common combining, East Asian wide and emoji ranges; it is an
+approximation rather than a complete Unicode grapheme-cluster implementation.
