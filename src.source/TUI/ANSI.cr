@@ -90,7 +90,7 @@ def wrap(text : String, width : Int32) : Array(String)
   lines
 end
 
-# Extract a horizontal window by display columns while retaining SGR styles.
+# Extract a horizontal window by display column while retaining SGR state.
 def slice(text : String, start_column : Int32, width : Int32) : String
   return "" if width <= 0
   start_column = 0 if start_column < 0
@@ -162,12 +162,27 @@ private def sequence_end(chars : Array(Char), start : Int32) : Int32?
   nil
 end
 
+# Treat a compound reset such as ESC[0;32m as a reset followed by a new style.
+# The complete sequence is retained so wrapped and clipped fragments can replay it.
 private def update_styles(styles : Array(String), sequence : String) : Nil
   return unless sequence.starts_with?("\e[") && sequence.ends_with?("m")
-  parameters = sequence[2...-1]
-  first = parameters.split(';').first?
-  if first.nil? || first.empty? || first == "0"
+
+  parameters = sequence[2...-1].split(';')
+  reset_seen = false
+  style_after_reset = false
+
+  parameters.each do |parameter|
+    if parameter.empty? || parameter == "0"
+      reset_seen = true
+      style_after_reset = false
+    elsif reset_seen
+      style_after_reset = true
+    end
+  end
+
+  if reset_seen
     styles.clear
+    styles << sequence if style_after_reset
   else
     styles << sequence
   end
