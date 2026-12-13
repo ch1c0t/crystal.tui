@@ -38,11 +38,13 @@ end
 # same type run in registration order.
 def on_event(type : T.class, &handler : T -> R) : self forall T, R
   @events.on(type, &handler)
+  self
 end
 
 # Called with the type name when no on_event handler matches an event.
 def on_unhandled_event(&handler : String -> R) : self forall R
   @events.on_unhandled(&handler)
+  self
 end
 
 # Publish from a keyboard-independent producer such as a stream consumer.
