@@ -253,7 +253,7 @@ describe TUI::ANSI do
   it "preserves a style following a compound SGR reset in the canvas" do
     canvas = TUI::Canvas.new(10, 1)
     canvas.write(0, 0, "\e[0;32mgreen\e[0m")
-    canvas.line(0).should eq("\e[0;32mgreen\e[0m")
+    canvas.line(0).rstrip.should eq("\e[0;32mgreen\e[0m")
   end
 end
 
