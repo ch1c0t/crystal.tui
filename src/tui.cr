@@ -47,7 +47,7 @@ module TUI
     # ANSI-aware terminal text helpers. Width is measured in terminal cells.
     extend self
     alias Token = Tuple(String, Int32, Bool)
-    
+
     def tokens(text : String) : Array(Token)
       chars = text.chars
       result = [] of Token
@@ -77,17 +77,17 @@ module TUI
       end
       result
     end
-    
+
     def visible_width(text : String) : Int32
       tokens(text).sum { |token| token[1] }
     end
-    
+
     def strip(text : String) : String
       String.build do |io|
         tokens(text).each { |token| io << token[0] unless token[2] }
       end
     end
-    
+
     def truncate(text : String, width : Int32) : String
       return "" if width <= 0
       column = 0
@@ -106,7 +106,7 @@ module TUI
         io << "\e[0m" if styles.any? && column > 0
       end
     end
-    
+
     def wrap(text : String, width : Int32) : Array(String)
       width = 1 if width < 1
       lines = [] of String
@@ -135,8 +135,8 @@ module TUI
       lines << line.to_s
       lines
     end
-    
-    # Extract a horizontal window by display columns while retaining SGR styles.
+
+    # Extract a horizontal window by display column while retaining SGR state.
     def slice(text : String, start_column : Int32, width : Int32) : String
       return "" if width <= 0
       start_column = 0 if start_column < 0
@@ -144,7 +144,7 @@ module TUI
       visible_width = 0
       started = false
       styles = [] of String
-    
+
       String.build do |io|
         tokens(text).each do |token, token_width, control|
           if control
@@ -152,12 +152,12 @@ module TUI
             io << token if started
             next
           end
-    
+
           if token_width == 0
             io << token if started
             next
           end
-    
+
           if column + token_width <= start_column
             column += token_width
             next
@@ -167,7 +167,7 @@ module TUI
             next
           end
           break if visible_width + token_width > width
-    
+
           unless started
             styles.each { |style| io << style }
             started = true
@@ -179,7 +179,7 @@ module TUI
         io << "\e[0m" if started && styles.any?
       end
     end
-    
+
     private def sequence_end(chars : Array(Char), start : Int32) : Int32?
       introducer = chars[start + 1]?
       return nil unless introducer
@@ -207,19 +207,34 @@ module TUI
       end
       nil
     end
-    
+
+    # Treat a compound reset such as ESC[0;32m as a reset followed by a new style.
+    # The complete sequence is retained so wrapped and clipped fragments can replay it.
     private def update_styles(styles : Array(String), sequence : String) : Nil
       return unless sequence.starts_with?("\e[") && sequence.ends_with?("m")
-      parameters = sequence[2...-1]
-      first = parameters.split(';').first?
-      if first.nil? || first.empty? || first == "0"
+
+      parameters = sequence[2...-1].split(';')
+      reset_seen = false
+      style_after_reset = false
+
+      parameters.each do |parameter|
+        if parameter.empty? || parameter == "0"
+          reset_seen = true
+          style_after_reset = false
+        elsif reset_seen
+          style_after_reset = true
+        end
+      end
+
+      if reset_seen
         styles.clear
+        styles << sequence if style_after_reset
       else
         styles << sequence
       end
       nil
     end
-    
+
     private def char_width(char : Char) : Int32
       code = char.ord
       return 0 if code < 0x20 || (0x7f..0x9f).includes?(code)
@@ -235,20 +250,23 @@ module TUI
                   (0x20000..0x3fffd).includes?(code)
       1
     end
+
   end
 
   class Canvas
     # A cell-based buffer; widgets never write directly to a terminal.
     getter width : Int32
     getter height : Int32
-    
+
     @cells : Array(Array(String))
-    
+    @styles : Array(Array(String))
+
     def initialize(@width : Int32, @height : Int32)
       raise ArgumentError.new("canvas dimensions must be positive") if @width < 1 || @height < 1
       @cells = Array.new(@height) { Array.new(@width, " ") }
+      @styles = Array.new(@height) { Array.new(@width, "") }
     end
-    
+
     def write(x : Int32, y : Int32, text : String, max_width : Int32? = nil) : Nil
       return if y < 0 || y >= @height || x >= @width
       x = 0 if x < 0
@@ -256,17 +274,10 @@ module TUI
       return if limit <= 0
       column = x
       styles = [] of String
+
       ANSI.tokens(text).each do |token, token_width, control|
         if control
-          if token.starts_with?("\e[") && token.ends_with?("m")
-            params = token[2...-1]
-            first = params.split(';').first?
-            if first.nil? || first.empty? || first == "0"
-              styles.clear
-            else
-              styles << token
-            end
-          end
+          update_styles(styles, token)
         elsif token_width == 0
           next if token == "\n" || token == "\r"
           previous = column - 1
@@ -274,31 +285,73 @@ module TUI
             previous -= 1
           end
           if previous >= x
-            existing = @cells[y][previous]
-            @cells[y][previous] = if existing.ends_with?("\e[0m")
-              existing[0...-4] + token + "\e[0m"
-            else
-              existing + token
-            end
+            @cells[y][previous] += token
           end
         elsif token_width > 0
           break if column + token_width > x + limit
-          @cells[y][column] = styles.empty? ? token : styles.join + token + "\e[0m"
-          (1...token_width).each { |offset| @cells[y][column + offset] = "" }
+          @cells[y][column] = token
+          @styles[y][column] = styles.join
+          (1...token_width).each do |offset|
+            @cells[y][column + offset] = ""
+            @styles[y][column + offset] = styles.join
+          end
           column += token_width
         end
       end
       nil
     end
-    
+
+    # Reconstruct SGR transitions while joining cells. This keeps a colored run
+    # contiguous instead of inserting a reset after every character.
     def line(y : Int32) : String
       return "" if y < 0 || y >= @height
-      @cells[y].join
+
+      String.build do |io|
+        active_styles = ""
+        @cells[y].each_with_index do |cell, column|
+          next if cell.empty?
+
+          styles = @styles[y][column]
+          if styles != active_styles
+            io << "\e[0m" unless active_styles.empty?
+            io << styles unless styles.empty?
+            active_styles = styles
+          end
+          io << cell
+        end
+        io << "\e[0m" unless active_styles.empty?
+      end
     end
-    
+
     def to_s : String
-      @cells.map(&.join).join("\n")
+      @cells.map_with_index { |_, row| line(row) }.join("\n")
     end
+
+    private def update_styles(styles : Array(String), sequence : String) : Nil
+      return unless sequence.starts_with?("\e[") && sequence.ends_with?("m")
+
+      parameters = sequence[2...-1].split(';')
+      reset_seen = false
+      style_after_reset = false
+
+      parameters.each do |parameter|
+        if parameter.empty? || parameter == "0"
+          reset_seen = true
+          style_after_reset = false
+        elsif reset_seen
+          style_after_reset = true
+        end
+      end
+
+      if reset_seen
+        styles.clear
+        styles << sequence if style_after_reset
+      else
+        styles << sequence
+      end
+      nil
+    end
+
   end
 
   abstract class Widget
@@ -540,7 +593,7 @@ module TUI
     getter follow_tail : Bool
     getter wrap : Bool
     getter horizontal_offset : Int32
-    
+
     def initialize(lines : Array(String) = [] of String, @wrap : Bool = true)
       @lines = lines.dup
       @offset = 0
@@ -550,7 +603,7 @@ module TUI
       @last_width = 80
       @last_height = 1
     end
-    
+
     def set_content(text : String) : Nil
       normalized = text.gsub("\r\n", "\n").gsub('\r', '\n')
       @lines = normalized.empty? ? [] of String : normalized.split('\n', remove_empty: false)
@@ -561,7 +614,7 @@ module TUI
       @follow_tail = true
       nil
     end
-    
+
     def replace_lines(lines : Array(String)) : Nil
       @lines = lines.dup
       @offset = 0
@@ -570,17 +623,17 @@ module TUI
       @trailing_newline = false
       nil
     end
-    
+
     # Append a PTY/output chunk. Chunks often split in the middle of a logical
     # line, so the first fragment completes the current final line.
     def append(text : String) : Nil
       return if text.empty?
-      previous_rows = rendered_rows.size
+      previous_rows = rendered_row_entries.size
       normalized = text.gsub("\r\n", "\n").gsub('\r', '\n')
       ends_with_newline = normalized.ends_with?("\n")
       fragments = normalized.split('\n', remove_empty: false)
       fragments.pop if ends_with_newline && fragments.size > 0
-    
+
       if @lines.empty? || @trailing_newline
         @lines << (fragments.shift? || "")
       else
@@ -588,8 +641,8 @@ module TUI
       end
       fragments.each { |fragment| @lines << fragment }
       @trailing_newline = ends_with_newline
-    
-      updated_rows = rendered_rows.size
+
+      updated_rows = rendered_row_entries.size
       if @follow_tail
         @offset = 0
       else
@@ -598,7 +651,7 @@ module TUI
       end
       nil
     end
-    
+
     def scroll_up(rows : Int32 = 1) : Bool
       previous = @offset
       @offset += TUI.max(rows, 1)
@@ -606,7 +659,7 @@ module TUI
       clamp_offset
       previous != @offset
     end
-    
+
     def scroll_down(rows : Int32 = 1) : Bool
       previous = @offset
       @offset -= TUI.max(rows, 1)
@@ -614,39 +667,39 @@ module TUI
       @follow_tail = @offset == 0
       previous != @offset
     end
-    
+
     def page_up(height : Int32) : Bool
       scroll_up(TUI.max(height - 1, 1))
     end
-    
+
     def page_down(height : Int32) : Bool
       scroll_down(TUI.max(height - 1, 1))
     end
-    
+
     def scroll_left(columns : Int32 = 1) : Bool
       previous = @horizontal_offset
       @horizontal_offset = TUI.max(@horizontal_offset - TUI.max(columns, 1), 0)
       previous != @horizontal_offset
     end
-    
+
     def scroll_right(columns : Int32 = 1) : Bool
       previous = @horizontal_offset
       @horizontal_offset = TUI.min(@horizontal_offset + TUI.max(columns, 1), maximum_horizontal_offset)
       previous != @horizontal_offset
     end
-    
+
     def scroll_to_start : Bool
       previous = @horizontal_offset
       @horizontal_offset = 0
       previous != @horizontal_offset
     end
-    
+
     def scroll_to_end : Bool
       previous = @horizontal_offset
       @horizontal_offset = maximum_horizontal_offset
       previous != @horizontal_offset
     end
-    
+
     def toggle_wrap : Bool
       @wrap = !@wrap
       @horizontal_offset = 0
@@ -654,67 +707,81 @@ module TUI
       @follow_tail = true
       @wrap
     end
-    
+
     def to_bottom : Nil
       @offset = 0
       @follow_tail = true
       nil
     end
-    
+
     def line_count : Int32
       @lines.size
     end
-    
+
     def rendered_row_count : Int32
-      rendered_rows.size
+      rendered_row_entries.size
     end
-    
+
+    # Return the one-based logical line numbers represented by the current viewport.
+    # Nil values mean that the viewport has no visible data rows.
+    def visible_line_range : Tuple(Int32?, Int32?)
+      rows = rendered_row_entries
+      ending = rows.size - @offset
+      beginning = TUI.max(ending - @last_height, 0)
+      visible = rows[beginning...ending]
+      {
+        visible.first?.try { |row| row[1] + 1 },
+        visible.last?.try { |row| row[1] + 1 },
+      }
+    end
+
     def preferred_height(width : Int32) : Int32
       @lines.sum { |line| @wrap ? ANSI.wrap(line, TUI.max(width, 1)).size : 1 }
     end
-    
+
     def render(canvas : Canvas, bounds : Rect) : Nil
       return if bounds.height <= 0 || bounds.width <= 0
-    
+
       @last_width = bounds.width
       @last_height = bounds.height
       maximum_horizontal = maximum_horizontal_offset
       @horizontal_offset = TUI.min(@horizontal_offset, maximum_horizontal)
-      rows = rendered_rows
+      rows = rendered_row_entries
       clamp_offset(rows.size, bounds.height)
-    
+
       ending = rows.size - @offset
       beginning = TUI.max(ending - bounds.height, 0)
-      rows[beginning...ending].each_with_index do |line, index|
-        canvas.write(bounds.x, bounds.y + index, line, bounds.width)
+      rows[beginning...ending].each_with_index do |row, index|
+        canvas.write(bounds.x, bounds.y + index, row[0], bounds.width)
       end
       nil
     end
-    
-    private def rendered_rows : Array(String)
-      rows = [] of String
-      @lines.each do |line|
+
+    private def rendered_row_entries : Array(Tuple(String, Int32))
+      rows = [] of Tuple(String, Int32)
+      @lines.each_with_index do |line, index|
         if @wrap
-          rows.concat(ANSI.wrap(line, TUI.max(@last_width, 1)))
+          ANSI.wrap(line, TUI.max(@last_width, 1)).each { |row| rows << {row, index} }
         else
-          rows << ANSI.slice(line, @horizontal_offset, @last_width)
+          rows << {ANSI.slice(line, @horizontal_offset, @last_width), index}
         end
       end
       rows
     end
-    
+
     private def maximum_horizontal_offset : Int32
       return 0 if @wrap
       widest = @lines.max_of? { |line| ANSI.visible_width(line) } || 0
       TUI.max(widest - @last_width, 0)
     end
-    
-    private def clamp_offset(row_count : Int32 = rendered_rows.size, height : Int32 = @last_height) : Nil
+
+    private def clamp_offset(row_count : Int32 = rendered_row_entries.size, height : Int32 = @last_height) : Nil
       maximum = TUI.max(row_count - height, 0)
       @offset = 0 if @offset < 0
       @offset = maximum if @offset > maximum
       nil
     end
+
   end
 
   class List < Widget
