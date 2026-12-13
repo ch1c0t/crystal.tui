@@ -30,16 +30,24 @@ end
 
 # Register a handler for the exact type used when the event was published.
 # Registration order is also handler invocation order.
-def on(type : T.class, &handler : T ->) : self forall T
+def on(type : T.class, &handler : T -> R) : self forall T, R
+  callback = ->(event : T) do
+    handler.call(event)
+    nil
+  end
   @handlers_mutex.synchronize do
-    @handlers << TypedEventHandler(T).new(handler)
+    @handlers << TypedEventHandler(T).new(callback)
   end
   self
 end
 
-def on_unhandled(&handler : String ->) : self
+def on_unhandled(&handler : String -> R) : self forall R
+  callback = ->(type_name : String) do
+    handler.call(type_name)
+    nil
+  end
   @handlers_mutex.synchronize do
-    @on_unhandled = handler
+    @on_unhandled = callback
   end
   self
 end

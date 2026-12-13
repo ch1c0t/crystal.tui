@@ -36,12 +36,12 @@ end
 
 # Register a handler for one concrete event type. Multiple handlers for the
 # same type run in registration order.
-def on_event(type : T.class, &handler : T ->) : self forall T
+def on_event(type : T.class, &handler : T -> R) : self forall T, R
   @events.on(type, &handler)
 end
 
 # Called with the type name when no on_event handler matches an event.
-def on_unhandled_event(&handler : String ->) : self
+def on_unhandled_event(&handler : String -> R) : self forall R
   @events.on_unhandled(&handler)
 end
 

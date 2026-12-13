@@ -23,8 +23,8 @@ Terminal
 TerminalSession
 TerminalResized
 EventEnvelope
-TypedEvent(T)
+TypedEvent(T):EventEnvelope
 EventHandler
-TypedEventHandler(T)
+TypedEventHandler(T):EventHandler
 EventQueue
 Application
