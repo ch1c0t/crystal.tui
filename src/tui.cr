@@ -216,14 +216,27 @@ module TUI
       parameters = sequence[2...-1].split(';')
       reset_seen = false
       style_after_reset = false
-
-      parameters.each do |parameter|
-        if parameter.empty? || parameter == "0"
+      index = 0
+      while index < parameters.size
+        parameter = parameters[index]
+        case parameter
+        when "", "0"
           reset_seen = true
           style_after_reset = false
-        elsif reset_seen
-          style_after_reset = true
+        when "38", "48", "58"
+          style_after_reset = true if reset_seen
+          mode = parameters[index + 1]?
+          case mode
+          when "5"
+            index += 2 # Skip the palette index; zero is not an SGR reset here.
+          when "2"
+            # Also accept the optional empty color-space field in 38;2;;r;g;b.
+            index += parameters[index + 2]? == "" ? 5 : 4
+          end
+        else
+          style_after_reset = true if reset_seen
         end
+        index += 1
       end
 
       if reset_seen
@@ -251,7 +264,6 @@ module TUI
       1
     end
 
-  end
 
   class Canvas
     # A cell-based buffer; widgets never write directly to a terminal.
@@ -260,11 +272,13 @@ module TUI
 
     @cells : Array(Array(String))
     @styles : Array(Array(String))
+    @written_widths : Array(Int32)
 
     def initialize(@width : Int32, @height : Int32)
       raise ArgumentError.new("canvas dimensions must be positive") if @width < 1 || @height < 1
       @cells = Array.new(@height) { Array.new(@width, " ") }
       @styles = Array.new(@height) { Array.new(@width, "") }
+      @written_widths = Array.new(@height, 0)
     end
 
     def write(x : Int32, y : Int32, text : String, max_width : Int32? = nil) : Nil
@@ -296,6 +310,7 @@ module TUI
             @styles[y][column + offset] = styles.join
           end
           column += token_width
+          @written_widths[y] = TUI.max(@written_widths[y], column)
         end
       end
       nil
@@ -305,10 +320,24 @@ module TUI
     # contiguous instead of inserting a reset after every character.
     def line(y : Int32) : String
       return "" if y < 0 || y >= @height
+      render_line(y, @width)
+    end
 
+    # Return only columns written by a widget, preserving intentional trailing spaces.
+    def content_line(y : Int32) : String
+      return "" if y < 0 || y >= @height
+      render_line(y, @written_widths[y])
+    end
+
+    def to_s : String
+      @cells.map_with_index { |_, row| line(row) }.join("\n")
+    end
+
+    private def render_line(y : Int32, width : Int32) : String
       String.build do |io|
         active_styles = ""
-        @cells[y].each_with_index do |cell, column|
+        width.times do |column|
+          cell = @cells[y][column]
           next if cell.empty?
 
           styles = @styles[y][column]
@@ -323,24 +352,33 @@ module TUI
       end
     end
 
-    def to_s : String
-      @cells.map_with_index { |_, row| line(row) }.join("\n")
-    end
-
     private def update_styles(styles : Array(String), sequence : String) : Nil
       return unless sequence.starts_with?("\e[") && sequence.ends_with?("m")
 
       parameters = sequence[2...-1].split(';')
       reset_seen = false
       style_after_reset = false
-
-      parameters.each do |parameter|
-        if parameter.empty? || parameter == "0"
+      index = 0
+      while index < parameters.size
+        parameter = parameters[index]
+        case parameter
+        when "", "0"
           reset_seen = true
           style_after_reset = false
-        elsif reset_seen
-          style_after_reset = true
+        when "38", "48", "58"
+          style_after_reset = true if reset_seen
+          mode = parameters[index + 1]?
+          case mode
+          when "5"
+            index += 2 # Skip the palette index; zero is not an SGR reset here.
+          when "2"
+            # Also accept the optional empty color-space field in 38;2;;r;g;b.
+            index += parameters[index + 2]? == "" ? 5 : 4
+          end
+        else
+          style_after_reset = true if reset_seen
         end
+        index += 1
       end
 
       if reset_seen
@@ -352,7 +390,6 @@ module TUI
       nil
     end
 
-  end
 
   abstract class Widget
     abstract def render(canvas : Canvas, bounds : Rect) : Nil

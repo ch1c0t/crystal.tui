@@ -170,14 +170,27 @@ private def update_styles(styles : Array(String), sequence : String) : Nil
   parameters = sequence[2...-1].split(';')
   reset_seen = false
   style_after_reset = false
-
-  parameters.each do |parameter|
-    if parameter.empty? || parameter == "0"
+  index = 0
+  while index < parameters.size
+    parameter = parameters[index]
+    case parameter
+    when "", "0"
       reset_seen = true
       style_after_reset = false
-    elsif reset_seen
-      style_after_reset = true
+    when "38", "48", "58"
+      style_after_reset = true if reset_seen
+      mode = parameters[index + 1]?
+      case mode
+      when "5"
+        index += 2 # Skip the palette index; zero is not an SGR reset here.
+      when "2"
+        # Also accept the optional empty color-space field in 38;2;;r;g;b.
+        index += parameters[index + 2]? == "" ? 5 : 4
+      end
+    else
+      style_after_reset = true if reset_seen
     end
+    index += 1
   end
 
   if reset_seen

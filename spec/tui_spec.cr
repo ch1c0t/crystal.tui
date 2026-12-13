@@ -98,6 +98,13 @@ describe TUI do
     TUI::ANSI.strip(canvas.line(1)).should contain("three")
   end
 
+  it "distinguishes intentional trailing spaces from unused canvas cells" do
+    canvas = TUI::Canvas.new(12, 1)
+    canvas.write(0, 0, "ready ")
+    canvas.line(0).size.should eq(12)
+    canvas.content_line(0).should eq("ready ")
+  end
+
   it "renders a panel border and title" do
     canvas = TUI::Canvas.new(12, 3)
     TUI::Panel.new(TUI::Text.new("x"), "Title").render(canvas, TUI::Rect.new(0, 0, 12, 3))
@@ -245,6 +252,17 @@ end
 
 
 describe TUI::ANSI do
+  it "does not treat zero-valued true-colour channels as SGR resets" do
+    colored = "\e[1;38;2;255;0;0mred\e[0m"
+    TUI::ANSI.wrap(colored, 3).should eq([
+      "\e[1;38;2;255;0;0mred\e[0m",
+    ])
+
+    canvas = TUI::Canvas.new(6, 1)
+    canvas.write(0, 0, colored)
+    canvas.content_line(0).should eq(colored)
+  end
+
   it "preserves a style following a compound SGR reset when wrapping" do
     wrapped = TUI::ANSI.wrap("\e[0;32mABCDEFGHIJ\e[0m", 6)
     wrapped.should eq(["\e[0;32mABCDEF\e[0m", "\e[0;32mGHIJ\e[0m"])
