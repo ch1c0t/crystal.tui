@@ -264,6 +264,7 @@ module TUI
       1
     end
 
+  end
 
   class Canvas
     # A cell-based buffer; widgets never write directly to a terminal.
@@ -390,6 +391,7 @@ module TUI
       nil
     end
 
+  end
 
   abstract class Widget
     abstract def render(canvas : Canvas, bounds : Rect) : Nil
